@@ -186,3 +186,14 @@ html:has(dialog[open]){overflow:hidden}
 .booking-note{font-size:16px;line-height:1.45;margin:8px 0 20px;color:#535453}
 a.call-sales{display:flex;text-decoration:none;background:var(--ink);color:white;height:52px;padding:0 20px;font:17px var(--font);border-radius:40px}
 a.call-sales:hover{opacity:.86}
+
+.hold{display:inline-block;font:500 13px/1.2 var(--font);letter-spacing:0;border-radius:20px;padding:4px 10px;color:#614117;background:#f7e7c9;vertical-align:middle;white-space:nowrap}
+.row-size{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;padding:6px 0}
+.flatrow .hold{font-size:12px;padding:3px 8px}
+.info .hold{margin-left:4px}
+.surface .place.held,.map-key.held-key:before{background:#f4d9a8;color:#412d15}
+.surface .place.held.lit,.surface .place.held:hover{background:#f3c171;box-shadow:0 0 0 4px #dca45344}
+.map-key{display:inline-flex;align-items:center;gap:6px;margin-right:20px}
+.map-key:before{content:'';height:11px;width:11px;border-radius:100%;background:var(--ink)}
+.flatrow>.row-size{min-width:0}
+@media(max-width:640px){.flatrow .row-size{display:grid;justify-items:start;gap:2px;font-size:14px}.flatrow .hold{padding:2px 6px;font-size:11px}.flatrow{grid-template-columns:1fr .8fr 1.17fr}.info .hold{font-size:12px}}

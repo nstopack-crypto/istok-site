@@ -35,16 +35,39 @@
   block.querySelector('.t702').append(form);modal.append(block);
   if(waiting){const unit=waiting;waiting=null;show(unit)}
  }
+ function setPlan(url,n){
+  if(n!==active||typeof url!=='string'||url.length>1100000||!/^data:image\/webp;base64,UklGR[\w+/=]+$/.test(url))return false;
+  const pic=q('.dz-unit img');
+  pic.onload=()=>{if(n===active&&pic.naturalWidth)pic.hidden=false};
+  pic.onerror=()=>{pic.hidden=true};
+  pic.src=url;
+  if(pic.complete&&pic.naturalWidth)pic.hidden=false;
+  return true;
+ }
  function show(u){
-  if(!u||![u.n,u.p,u.f].every(Number.isInteger)||u.n<1||u.n>203||u.p<1||u.p>7||u.f<2||u.f>8||!Number.isFinite(u.area)||u.area<=0||!Number.isFinite(u.price)||u.price<=0)return;
+  if(!u||!['FREE','RESERVED'].includes(u.status)||![u.n,u.p,u.f].every(Number.isInteger)||u.n<1||u.n>203||u.p<1||u.p>7||u.f<2||u.f>8||!Number.isFinite(u.area)||u.area<=0||!Number.isFinite(u.price)||u.price<=0)return;
   if(!form){waiting=u;return}
   if(active)return;
   active=u.n;
   const label='Квартира № '+u.n,info='Секция '+u.p+' · '+u.f+' этаж · '+fmt(u.area)+' м²',cost=fmt(u.price)+' ₽';
-  const picture=q('.dz-unit img');picture.hidden=!/^https:\/\/rascvet\.allio\.agency\/img\//.test(u.plan);
-  if(!picture.hidden)picture.src=u.plan;
+  const picture=q('.dz-unit img');picture.hidden=true;picture.removeAttribute('src');
+  picture.alt='Планировка · '+label;
+  if(!setPlan(u.preview,u.n)&&/^https:\/\/rascvet\.allio\.agency\/img\//.test(u.plan)){
+   picture.onload=()=>{if(active===u.n&&picture.naturalWidth)picture.hidden=false};
+   picture.onerror=()=>{picture.hidden=true};picture.src=u.plan;
+  }
+  const held=u.status==='RESERVED',subject=held?'Уточнить статус':'Заявка на бронь';
+  const unitStatus=held?'Бронь':'Свободна';
+  q('#dz-book-title').textContent=subject;
+  q('#dz-book-info').textContent=held?'Квартира в брони. Менеджер уточнит её статус и свяжется с вами.':'Менеджер свяжется с вами для подтверждения брони.';
   q('.dz-unit b').textContent=label;q('.dz-unit p').textContent=info;q('.dz-unit strong').textContent=cost;
-  field('Request','ДИЕЗ / Заявка на бронь / '+label+' / '+info+' / '+cost);
+  const project='ДИЕЗ';
+  const address=info;
+  const summary=[project,subject,label,address,u.type,cost,unitStatus].join(' / ');
+  field('Request',summary);field('COMMENTS',summary);
+  field('TITLE',[project,subject,label].join(' · '));
+  field('Project',project);field('ApartmentStatus',unitStatus);field('ApartmentType',u.type);
+  field('ApartmentURL',location.origin+'/flats#book-'+u.n);
   field('Apartment',u.n);field('Section',u.p);field('Floor',u.f);field('Area',u.area);field('Price',u.price);
   choices();modal.showModal();modal.scrollTop=0;send('opened',active);
  }
@@ -55,6 +78,7 @@
   if(e.source!==frame.contentWindow||e.origin!==origin||!e.data)return;
   const {type,unit,n}=e.data;
   if(type==='diez:book')show(unit);
+  if(type==='diez:preview'&&n===active&&modal.open)setPlan(e.data.url,n);
   if(type==='diez:close'){waiting=null;if(n===active&&modal.open)modal.close()}
   if(type==='diez:ready')requestLink();
  });

@@ -7,12 +7,33 @@ async function jsonAsset(url,ms,fresh=false){
   return await r.json()
  }finally{clearTimeout(timer)}
 }
+const reserved=u=>u.status==='RESERVED';
+const badge=u=>reserved(u)?'<span class="hold">Бронь</span>':'';
+const action=u=>reserved(u)?'Уточнить статус':'Забронировать';
+const freePrice=group=>{
+ const open=group.filter(u=>!reserved(u));
+ return open.length?money(Math.min(...open.map(x=>x.price))):group.length?'Все в брони':'—'
+}
+const availableImages=new Map()
+function preview(src){
+ const id=manifest[src]?.[0]
+ return availableImages.get(src)?.url||(id&&previews[id]?'data:image/webp;base64,'+previews[id]:'')
+}
 const low=navigator.connection?.saveData||/2g/.test(navigator.connection?.effectiveType||'');
 const economical=!!low,packets=new Map();
 async function loadPacket(path){
  if(!packets.has(path)){
-  const request=jsonAsset('https://raw.githubusercontent.com/'+repo+'/flats-images/'+path,6200)
-   .catch(()=>jsonAsset('https://cdn.jsdelivr.net/gh/'+repo+'@flats-images/'+path,6500))
+  const request=new Promise((resolve,reject)=>{
+   let done=false,errors=0
+   function take(url){
+    jsonAsset(url+path,5200).then(batch=>{
+     if(!batch||typeof batch!=='object'||!Object.keys(batch).length)throw Error('image')
+     done=true;resolve(batch)
+    }).catch(()=>{if(++errors===2)reject(Error('image'))})
+   }
+   take('https://raw.githubusercontent.com/'+repo+'/flats-images/')
+   setTimeout(()=>{if(!done)take('https://cdn.jsdelivr.net/gh/'+repo+'@flats-images/')},1000)
+  })
    .catch(()=>{packets.delete(path);return {}})
   packets.set(path,request)
  }
@@ -31,15 +52,31 @@ function paint(el){
  const put=(url,level)=>{
   if(el.isConnected&&level>quality&&src===el.dataset.source){quality=level;putImage(el,url)}
  }
+ const fast=preview(src)
+ if(fast)put(fast,availableImages.get(src)?.quality||1)
+ const original=()=>{
+  if(quality>1||!el.isConnected||!src.startsWith('https://rascvet.allio.agency/img/'))return
+  if(el.dataset.originalRequested)return
+  el.dataset.originalRequested="1"
+  const image=new Image()
+  image.onload=()=>put(src,1.5)
+  image.src=src
+ }
  const use=(path,level)=>loadPacket(path).then(batch=>{
   const code=batch[id]
-  if(typeof code==='string'&&code.startsWith('UklGR'))put('data:image/webp;base64,'+code,level)
-  else if(!quality&&src.startsWith('https://'))put(src,1)
+  if(typeof code==='string'&&code.startsWith('UklGR')){
+   const url='data:image/webp;base64,'+code
+   if((availableImages.get(src)?.quality||0)<level){
+    availableImages.set(src,{url,quality:level})
+    if(bookingNumber&&current?.n===bookingNumber&&current.plan===src)postBooking('preview',{n:bookingNumber,url})
+   }
+   put(url,level)
+  }else if((!thumb&&level===3)||(thumb&&level===2&&!quality))original()
  })
  if(id==='overview'){put(overview,1);if(!low)use(hd,3);return}
  if(mini)use(mini,2)
  if(!thumb)use(hd,3)
- if(src.startsWith('https://'))setTimeout(()=>{if(!quality)put(src,1)},2600)
+ if(!thumb&&src.startsWith('https://'))setTimeout(original,2200)
 }
 function warmUp(src){if(!economical&&manifest[src])loadPacket(manifest[src][2])}
 const seenNode=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
@@ -57,8 +94,11 @@ function showDrawings(scope){
 }
 function getPreviews(kind){
  if(low||!units.length)return
- const url=kind==='f'?floorSource(units[0]):units.reduce((min,u)=>min.price<=u.price?min:u).plan
- if(manifest[url])loadPacket(manifest[url][1])
+ if(kind!=='f')return
+ const here=units.filter(u=>u.p===section&&u.f===floor)
+ if(!here.length)return
+ const urls=[floorSource(here[0]),...here.map(u=>u.plan)]
+ for(const url of urls)if(manifest[url]?.[1])loadPacket(manifest[url][1])
 }
 
 
@@ -95,7 +135,7 @@ function house(all){
  root.innerHTML=`<div class="pair">
  <div class="visual house"><svg viewBox="457 295 760 710" aria-label="Генплан первой очереди ИСТОКа"><image data-source="house.webp" width="2048" height="1064"/>${siteParts.map(([path],i)=>`<polygon points="${path}" ${props(i)}/>`).join('')}</svg>${location}</div>
  <div class="side"><div class="intro"><h1>Выберите дом</h1><p class="sub line" style="flex-wrap:wrap"><span>Первая очередь · ${count(all.length)}${hasFilter()?' по фильтрам':''}</span>${hasFilter()?'<button class="clear" data-act="reset">Сбросить фильтры</button>':''}</p></div>
- <div class="rows"><div class="headrow"><span>Дом и корпус</span><span>Квартир</span><span>Цена от</span></div>${groups.map((group,i)=>`<button class="row sectionrow" data-act="section" data-v="${i+1}" data-sync="s${i}" ${group.length?'':'disabled'}><b>${short(i+1)}</b><span>${group.length}</span><b>${group.length?money(Math.min(...group.map(x=>x.price))):'—'}</b></button>`).join('')}</div></div></div>`;
+ <div class="rows"><div class="headrow"><span>Дом и корпус</span><span>Квартир</span><span>Цена от</span></div>${groups.map((group,i)=>`<button class="row sectionrow" data-act="section" data-v="${i+1}" data-sync="s${i}" ${group.length?'':'disabled'}><b>${short(i+1)}</b><span>${group.length}</span><b>${freePrice(group)}</b></button>`).join('')}</div></div></div>`;
 }
 const floorSource=u=>'floors/D'+u.h+'C'+(u.h===2?1:u.p)+'F'+u.f+'.webp';
 function drawFloor(p,f,list,only){
@@ -107,7 +147,7 @@ function drawFloor(p,f,list,only){
  const shapes=subset.map(u=>`<polygon class="lotshape ${only?'selected':''}" points="${geometry(u).shape}" ${only?'':`data-act="detail" data-v="${u.n}" data-sync="u${u.n}"`}/>`).join('');
  const pins=subset.map(u=>{
    const {x,y}=geometry(u);
-   return `<button style="left:${x/w*100}%;top:${y/h*100}%" class="place ${only?'picked':''}" ${only?'tabindex="-1" aria-hidden="true"':`data-act="detail" data-v="${u.n}" data-sync="u${u.n}" aria-label="Квартира № ${u.no}, ${sq(u.area)}"`}>${u.no}</button>`
+   return `<button style="left:${x/w*100}%;top:${y/h*100}%" class="place ${reserved(u)?'held':''} ${only?'picked':''}" ${only?'tabindex="-1" aria-hidden="true"':`data-act="detail" data-v="${u.n}" data-sync="u${u.n}" aria-label="Квартира № ${u.no}, ${sq(u.area)}${reserved(u)?', бронь':''}"`}>${u.no}</button>`
  }).join('');
  return `<div class="floorbox"><div class="surface" style="--ratio:${w/h}"><svg class="storey" viewBox="0 0 ${w} ${h}" aria-label="${building(p)}, этаж ${f}"><image width="${w}" height="${h}" data-source="floors/${key}.webp"/>${shapes}</svg>${pins}</div></div>`
 }
@@ -120,8 +160,8 @@ function floorPage(all){
  <div class="intro"><div class="crumb"><button class="button" data-act="back">${icon('map')} Все дома</button>${hasFilter()?'<button class="clear" data-act="reset">Сбросить фильтры</button>':''}</div>
  <h1>${building(section)}</h1><p class="sub">Выберите этаж</p><div class="floors">${floors.map(f=>`<button data-act="floor" data-v="${f}" class="${f===floor?'active':''}" aria-pressed="${floor===f}" aria-label="Этаж ${f}" ${here.some(u=>u.f===f)?'':'disabled'}>${f}</button>`).join('')}</div></div>
  <div><div class="line" style="margin-bottom:18px"><h3>${floor} этаж</h3><span class="muted">${count(list.length)}</span></div>
- ${list.map(u=>`<button class="row flatrow" data-act="detail" data-v="${u.n}" data-sync="u${u.n}"><b>№ ${u.no} <span class="tag">${u.type}</span></b><span>${sq(u.area)}</span><b>${money(u.price)}</b></button>`).join('')}
- <p class="small" style="margin-top:20px">На плане отмечены ${hasFilter()?'квартиры по фильтрам':'свободные квартиры'}.</p></div>
+ ${list.map(u=>`<button class="row flatrow" data-act="detail" data-v="${u.n}" data-sync="u${u.n}"><b>№ ${u.no} <span class="tag">${u.type}</span></b><span class="row-size">${sq(u.area)}${badge(u)}</span><b>${money(u.price)}</b></button>`).join('')}
+ <p class="small" style="margin-top:20px"><span class="map-key">Свободна</span><span class="map-key held-key">Бронь</span></p></div>
  </div></div>`;
 }
 function chipBlock(key,label,values){
@@ -148,7 +188,7 @@ const like=n=>`<button data-act="fav" data-v="${n}" class="round ${saved.has(n)?
 function card(u){
  return `<article class="card"><button class="cover" data-act="detail" data-v="${u.n}">
  <h3>${u.type} · ${sq(u.area)}</h3><span class="small">№ ${u.no} · ${short(u.p)} · ${u.f} этаж</span>
- <img data-thumb data-source="${u.plan}" alt="Планировка № ${u.no}" loading="lazy"><strong>${money(u.price)}</strong>
+ ${badge(u)}<img data-thumb data-source="${u.plan}" alt="Планировка № ${u.no}" loading="lazy"><strong>${money(u.price)}</strong>
  <span class="small">${money(Math.round(u.price/u.area))}/м²</span></button>${like(u.n)}</article>`
 }
 function results(){
@@ -176,10 +216,10 @@ function details(u){
  dlg.setAttribute("aria-label","Карточка квартиры, "+entry(u.n));
  const pic=view==='plan'?`<img data-source="${u.plan}" alt="Планировка квартиры № ${u.no}">`:drawFloor(u.p,u.f,[u],true);
  dlg.innerHTML=`<button class="round close" aria-label="Закрыть" data-act="close">${icon('cross')}</button><div class="dialog"><div class="drawing"><nav><button data-act="drawing" data-v="plan" class="${view==='plan'?'active':''}">Планировка</button><button data-act="drawing" data-v="floor" class="${view==='floor'?'active':''}">На этаже</button></nav>${pic}</div>
- <div class="info"><div><p class="muted" style="margin-bottom:9px">${names[u.type]} · ${sq(u.area)}</p><div class="line"><h2>Квартира № ${u.no}</h2>${like(u.n)}</div></div>
+ <div class="info"><div><p class="muted" style="margin-bottom:9px">${names[u.type]} · ${sq(u.area)} ${badge(u)}</p><div class="line"><h2>Квартира № ${u.no}</h2>${like(u.n)}</div></div>
  <div><p class="money">${money(u.price)}</p><span class="small">${money(Math.round(u.price/u.area))}/м²</span></div>
  <div>${[['Дом',u.p===5?'2':'1 · корпус '+u.p],['Подъезд',u.sect],['Этаж',u.f+' из 4'],['Жилая площадь',sq(u.living)],...(u.kitchen?[['Кухня',sq(u.kitchen)]]:[]),...(u.balcony?[['Балконы',u.balcony]]:[]),...(u.loggia?[['Лоджии',u.loggia]]:[])].map(([k,v])=>`<div class="line"><span class="muted">${k}</span><span>${v}</span></div>`).join('')}</div>
- <button class="button dark" data-act="book">Забронировать</button></div></div>`;
+ <button class="button dark" data-act="book">${action(u)}</button></div></div>`;
  if(!dlg.open){dlg.showModal();dlg.scrollTop=0}
  showDrawings(dlg);
  if(view==='plan')warmUp(floorSource(u));
@@ -220,7 +260,7 @@ function book(u){
  clearTimeout(bookingTimer);
  bookingNumber=u.n;
  const {n,no,h,p,sect,f,area,price,plan,type}=u;
- postBooking('book',{unit:{n,no,h,p,sect,f,area,price,plan,type}});
+ postBooking('book',{unit:{n,no,h,p,sect,f,area,price,plan,type,status:u.status,preview:preview(plan)}});
  bookingTimer=setTimeout(()=>{
    if(!dlg.open||current?.n!==u.n||bookingNumber!==u.n)return;
    endBooking();
@@ -274,11 +314,10 @@ document.addEventListener('click',async e=>{
  case 'drawing':view=v;details(current);return;
  case 'book':{
  const target=current;el.disabled=true;el.textContent='Проверяем наличие…';
- await sync();
- el.disabled=false;el.textContent='Забронировать';
+ if(Date.now()-lastSync>90000)await sync();
+ el.disabled=false;el.textContent=action(target);
  if(dlg.open && current && current.n===target.n&&!expired){
-  if(current.price===target.price)book(current);
-  else {details(current);popupMessage('Цена изменилась. Проверьте стоимость перед бронированием.')}
+  if(!changedTerms(current,target))book(current);
  }
  return
  }
@@ -331,6 +370,7 @@ function unavailable(){
  $('#selection').hidden=true;warn();
  root.innerHTML=`<div class="emptybox"><h3>Сейчас не удалось проверить наличие</h3><p>Уточните цены и свободные квартиры в отделе продаж.</p><a class="button dark call-sales" href="tel:+74012994222">+7 (4012) 994-222</a><button type="button" class="clear" data-act="reload">Повторить загрузку</button></div>`;
 }
+const changedTerms=(a,b)=>['price','area','type','p','f','status','plan','sect','h','no'].some(k=>a[k]!==b[k]);
 function applyData(data){
  if(!Array.isArray(data.units)||!Number.isSafeInteger(data.generatedAt)||!Number.isSafeInteger(data.checkedAt)||Date.now()-data.generatedAt>=12*3600e3||data.generatedAt> Date.now()+300000||data.generatedAt<updatedAt)throw Error('inventory')
  const changed=expired||JSON.stringify(units)!==JSON.stringify(data.units);
@@ -352,17 +392,17 @@ function applyData(data){
   const next=units.find(u=>u.n===old.n);
   if(!next){dlg.close();current=null;warn('Квартира № '+old.no+' больше не в продаже. Выберите другой вариант.');return}
   current=next;
-  if(['price','area','type','p','f'].some(k=>old[k]!==next[k])){endBooking();details(next);popupMessage('Данные квартиры изменились. Проверьте условия бронирования.')}
+  if(changedTerms(old,next)){endBooking();details(next);popupMessage('Данные квартиры изменились. Проверьте цену и статус.')}
   else if(!bookingNumber)details(next);
  }
 }
-const inventoryKey='rsc-'+project+'-inventory-v2'
+const inventoryKey='rsc-'+project+'-inventory-v3'
 function valid(data){
  if(!data||!Array.isArray(data.units)||data.units.length>203||!Number.isSafeInteger(data.generatedAt)||!Number.isSafeInteger(data.checkedAt)||Date.now()-data.generatedAt>=12*3600e3||data.generatedAt>Date.now()+300000||data.checkedAt>Date.now()+300000||data.generatedAt<updatedAt)return false
  const numbers=new Set()
  const image=s=>typeof s==='string'&&/^https:\/\/rascvet\.allio\.agency\/img\/[\da-f]+\/[\da-f]+\.(?:png|webp|jpe?g)(?:\?[\da-f]+)?$/i.test(s)
  return data.units.every(u=>{
-  if(!u||numbers.has(u.n)||![u.n,u.p,u.f].every(Number.isInteger)||u.n<1||u.n>203||!variants.includes(u.type)||!sections.includes(u.p)||!floors.includes(u.f)||![u.area,u.price,u.kitchen,u.living].every(v=>Number.isFinite(v)&&v>=0)||u.price<=0||u.area<=0||!image(u.plan))return false
+  if(!u||!['FREE','RESERVED'].includes(u.status)||numbers.has(u.n)||![u.n,u.p,u.f].every(Number.isInteger)||u.n<1||u.n>203||!variants.includes(u.type)||!sections.includes(u.p)||!floors.includes(u.f)||![u.area,u.price,u.kitchen,u.living].every(v=>Number.isFinite(v)&&v>=0)||u.price<=0||u.area<=0||!image(u.plan))return false
   numbers.add(u.n)
   if(project==='diez'){
    const offset=u.n-[1,29,57,85,120,148,176][u.p-1]-(u.f-2)*(u.p===4?5:4)
@@ -373,7 +413,7 @@ function valid(data){
 }
 async function requestData(){
  const stamp=Math.floor(Date.now()/300000)
- const path=project+'.json'
+ const path=project+'-catalog.json'
  const urls=['https://raw.githubusercontent.com/'+repo+'/flats-data/'+path+'?v='+stamp,'https://api.github.com/repos/'+repo+'/contents/'+path+'?ref=flats-data','https://cdn.jsdelivr.net/gh/'+repo+'@flats-data/'+path+'?v='+stamp]
  const attempt=async index=>{
   let d=await jsonAsset(urls[index],index===0?5500:6200,true)
@@ -383,20 +423,22 @@ async function requestData(){
  }
  let won=false
  return new Promise((resolve,reject)=>{
-  let failed=0
+  let failed=0;const attempted=new Set()
   function go(index){
-   if(won)return
-   attempt(index).then(data=>{if(!won){won=true;resolve(data)}}).catch(()=>{if(++failed===urls.length)reject(Error('request'))})
+   if(won||attempted.has(index)||index>=urls.length)return
+   attempted.add(index)
+   attempt(index).then(data=>{if(!won){won=true;resolve(data)}}).catch(()=>{if(++failed===urls.length)reject(Error('request'));else go(index+1)})
   }
   go(0);setTimeout(()=>go(1),1300);setTimeout(()=>go(2),2700)
  })
 }
+let lastSync=0;
 async function sync(){
  if(loading)return loading
  loading=(async()=>{
   try{
    const data=await requestData()
-   applyData(data)
+   applyData(data);lastSync=Date.now()
    try{localStorage.setItem(inventoryKey,JSON.stringify(data))}catch{}
   }catch{
    if(expired||expiredByTime())unavailable()
@@ -408,7 +450,7 @@ async function sync(){
 $('#selection').hidden=true
 let savedInventory
 try{savedInventory=JSON.parse(localStorage.getItem(inventoryKey))}catch{}
-for(const data of [savedInventory,initial]){
+for(const data of [savedInventory,initial].sort((a,b)=>(b?.generatedAt||0)-(a?.generatedAt||0))){
  if(valid(data)){applyData(data);break}
 }
 if(expired){

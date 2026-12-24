@@ -46,3 +46,5 @@ html:has(#dz-book[open]){overflow:hidden}
  #dz-book .t-form__inputsbox{gap:11px}
 }
 @media(max-width:355px){#dz-book{padding-inline:15px}#dz-book .dz-unit img{width:19%}#dz-book .dz-unit p{font-size:13px}}
+
+#dz-book .dz-unit img[hidden]{display:none!important}

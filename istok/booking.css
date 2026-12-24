@@ -48,3 +48,5 @@ html:has(#dz-book[open]){overflow:hidden}
 @media(max-width:355px){#dz-book{padding-inline:15px}#dz-book .dz-unit img{width:19%}#dz-book .dz-unit p{font-size:13px}}
 #dz-book .t-form .t-submit{background:#ddf006!important;color:#171717!important}
 #dz-book .t-form .t-submit:hover{background:#d0e301!important}
+
+#dz-book .dz-unit img[hidden]{display:none!important}
