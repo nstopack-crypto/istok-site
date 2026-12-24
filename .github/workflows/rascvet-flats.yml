@@ -1,0 +1,201 @@
+name: Public apartment availability
+on:
+  schedule:
+    - cron: '4,18,33,48 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rascvet-flats.yml']
+permissions:
+  contents: write
+concurrency:
+  group: publish-rascvet-inventory
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: flats-data
+          fetch-depth: 1
+      - name: Validate Allio and export only public listings
+        shell: bash
+        run: |
+          node --input-type=module - <<'NODE'
+          import fs from 'node:fs'
+          const url='https://rascvet.allio.agency/feeds/rascvet.xml'
+          const response=process.argv[2]?new Response(fs.readFileSync(process.argv[2])):await fetch(url,{headers:{Accept:'application/xml,text/xml'},signal:AbortSignal.timeout(60000),redirect:'error'})
+          if (!response.ok) throw Error('Allio '+response.status)
+          const buffer=await response.arrayBuffer()
+          if(buffer.byteLength>42*1024*1024)throw Error('Incorrect size')
+          const checkedAt=Date.now()
+          const updates=[]
+          {
+          const BUILDINGS=['3a5295bfb0459fd07b258d87593f9930','9b5d03710b37eea1a79e669f76a177e2']
+          function tag(xml, name) {
+            const pos = xml.indexOf('<'+name+'>')
+            if(pos < 0) return ''
+            const start = pos + name.length + 2, end = xml.indexOf('</'+name+'>',start)
+            return end<0 ? '' : xml.slice(start,end).trim()
+          }
+          function asset(url) {
+            if(!/^https:\/\/rascvet\.allio\.agency\/img\/[\da-f]+\/[\da-f]+\.(?:png|webp|jpe?g)(?:\?[\da-f]+)?$/i.test(url)) throw Error('unrecognized-image')
+            return url
+          }
+          function apartment(flat,h,no,n){
+           const sect=Number(tag(flat,'porch')),f=Number(tag(flat,'floor'))
+           const p=h===2?5:no<=40?1:no<=79?2:no<=119?3:4
+           const expected=h===2?1:no<=40?1:no<=79?2:no<=103?3:no<=119?4:no<=143?5:6
+           if(!Number.isInteger(f)||f<1||f>4||sect!==expected)throw Error('floor-layout')
+           const type=tag(tag(flat,'size'),'short').toLowerCase()
+           const price=Number(tag(flat,'price')),area=Number(tag(flat,'area')),kitchen=Number(tag(flat,'kitchen_area')),living=Number(tag(flat,'living_area'))
+           const balcony=Number(tag(flat,'balcony')),loggia=Number(tag(flat,'loggia'))
+           if(!['1к','1с','1са','1а','2е','2еа','2к','3е','3еа','4е'].includes(type)||![price,area,living].every(v=>isFinite(v)&&v>0)||![kitchen,balcony,loggia].every(v=>isFinite(v)&&v>=0)||area>1000||price>1e10)throw Error('invalid-unit')
+           const plan=asset(tag(tag(flat,'plans'),'plan'))
+           const image=tag(flat,'images').split('<entry>').find(x=>tag(x,'type')==='FLOORPOS')
+           const position=image?asset(tag(image,'url')):''
+           return {n,no,h,p,sect,f,type,price,area,kitchen,living,balcony,loggia,plan,position}
+          }
+          async function parseFeed(stream){
+            const reader=stream.getReader(),decode=new TextDecoder()
+            let selected='',tail='',generated='',bytes=0,startFound=false
+            try{
+              while(true){
+                const {done,value}=await reader.read()
+                if(done)break
+                bytes+=value.length
+                if(bytes>42*1024*1024)throw Error('feed-size')
+                const chunk=decode.decode(value,{stream:true})
+                if(!startFound){
+                  tail+=chunk
+                  if(!generated)generated=tag(tail,'generated')
+                  const match=/<object>\s*<id>126080<\/id>\s*<name>ИСТОК<\/name>/.exec(tail)
+                  if(!match){tail=tail.slice(-512);continue}
+                  selected=tail.slice(match.index)
+                  startFound=true;tail=''
+                }else selected+=chunk
+                if(selected.length>20*1024*1024)throw Error('object-size')
+              }
+              selected+=decode.decode()
+            } finally {reader.releaseLock()}
+            if(!startFound||!selected.includes('</object>')||!selected.trimEnd().endsWith('</feed>')||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(generated))throw Error('invalid-feed')
+            // Allio timestamps match the HTTP Last-Modified header in UTC+03:00.
+            const generatedAt=Date.parse(generated.replace(' ','T')+'+03:00')
+            if(!Number.isFinite(generatedAt))throw Error('invalid-time')
+            const project=selected.slice(0,selected.indexOf('</object>'))
+            const blocks=project.split('<building>').slice(1),units=[]
+            if(blocks.length!==2)throw Error('wrong-project')
+            for(const [idx,id] of BUILDINGS.entries()){
+              const block=blocks.find(b=>tag(b,'id')===id),h=idx+1,limit=h===1?160:41
+              if(!block||!block.includes('</building>')||tag(block,'wing')!==String(h))throw Error('wrong-building')
+              const flats=tag(block.split('</building>')[0],'flats'),seen=new Set()
+              for(const item of flats.split('<flat>').slice(1)){
+                if(!item.includes('</flat>'))throw Error('incomplete-flat')
+                const flat=item.split('</flat>')[0]
+                if(tag(flat,'stype')!=='1')continue
+                const no=Number(tag(flat,'apartment')),status=tag(flat,'status')
+                if(!Number.isInteger(no)||no<1||no>limit||seen.has(no)||!status)throw Error('inventory')
+                seen.add(no)
+                // The public apartments have independent numbering in the two houses.
+                if(status==='FREE')units.push(apartment(flat,h,no,no+(h===2?160:0)))
+              }
+              if(seen.size!==limit)throw Error('partial-list')
+            }
+            units.sort((a,b)=>a.n-b.n)
+            return {generatedAt,units}
+          }
+          
+          const file='istok.json'
+          const {generatedAt,units}=await parseFeed(new Response(buffer).body)
+          const prior=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null
+          if(generatedAt<Math.max(checkedAt-12*3600e3,prior?.generatedAt||0)||generatedAt>checkedAt+300000)throw Error('Invalid timestamp')
+          if(!prior||prior.generatedAt<generatedAt||JSON.stringify(units)!==JSON.stringify(prior.units))updates.push([file,JSON.stringify({generatedAt,units,checkedAt})])
+          console.log(file,units.length,new Date(generatedAt).toISOString())
+          }
+          {
+          const BUILDING = 'aba32c64b18b56a64842bb979b833c64'
+          function tag(xml, name) {
+            const pos = xml.indexOf('<'+name+'>')
+            if(pos < 0) return ''
+            const start = pos + name.length + 2, end = xml.indexOf('</'+name+'>',start)
+            return end<0 ? '' : xml.slice(start,end).trim()
+          }
+          function asset(url) {
+            if(!/^https:\/\/rascvet\.allio\.agency\/img\/[\da-f]+\/[\da-f]+\.(?:png|webp|jpe?g)(?:\?[\da-f]+)?$/i.test(url)) throw Error('unrecognized-image')
+            return url
+          }
+          function apartment(flat){
+            const n=Number(tag(flat,'apartment')),p=Number(tag(flat,'porch')),f=Number(tag(flat,'floor'))
+            const offset=n-[1,29,57,85,120,148,176][p-1]-(f-2)*(p===4?5:4)
+            if(![n,p,f].every(Number.isInteger) || !(p>=1&&p<=7&&f>=2&&f<=8&&offset>=0&&offset<(p===4?5:4)))throw Error('floor-layout')
+            const type=tag(tag(flat,'size'),'short').toLowerCase(),view=tag(flat,'window_view')
+            const price=Number(tag(flat,'price')),area=Number(tag(flat,'area')),kitchen=Number(tag(flat,'kitchen_area')),living=Number(tag(flat,'living_area'))
+            if(!['1к','2е','2к','3е','3к'].includes(type)||!['Во двор','На улицу','Во двор и на улицу'].includes(view)||
+                ![price,area,kitchen,living].every(v=>isFinite(v)&&v>0)||area>1000||price>1e10)throw Error('invalid-unit')
+            const plan=asset(tag(tag(flat,'plans'),'plan'))
+            const image=tag(flat,'images').split('<entry>').find(x=>tag(x,'type')==='FLOOR_PLAN_MARKETING')
+            const floorPlan=asset(tag(image||'','url'))
+            return {n,p,f,type,price,area,kitchen,living,view,plan,floorPlan}
+          }
+          async function parseFeed(stream){
+            const reader=stream.getReader(),decode=new TextDecoder()
+            let selected='',tail='',generated='',bytes=0,startFound=false
+            try{
+              while(true){
+                const {done,value}=await reader.read()
+                if(done)break
+                bytes+=value.length
+                if(bytes>42*1024*1024)throw Error('feed-size')
+                const chunk=decode.decode(value,{stream:true})
+                if(!startFound){
+                  tail+=chunk
+                  if(!generated)generated=tag(tail,'generated')
+                  const match=/<object>\s*<id>126103<\/id>\s*<name>ДИЕЗ<\/name>/.exec(tail)
+                  if(!match){tail=tail.slice(-512);continue}
+                  selected=tail.slice(match.index)
+                  startFound=true;tail=''
+                }else selected+=chunk
+                if(selected.length>10*1024*1024)throw Error('object-size')
+              }
+              selected+=decode.decode()
+            } finally {reader.releaseLock()}
+            if(!startFound||!selected.includes('</object>')||!selected.trimEnd().endsWith('</feed>')||!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(generated))throw Error('invalid-feed')
+            // Allio timestamps match the HTTP Last-Modified header in UTC+03:00.
+            const generatedAt=Date.parse(generated.replace(' ','T')+'+03:00')
+            if(!Number.isFinite(generatedAt))throw Error('invalid-time')
+            const project=selected.slice(0,selected.indexOf('</object>')),block=project.split('<building>').find(b=>tag(b,'id')===BUILDING)
+            if(!block||!block.includes('</building>'))throw Error('wrong-building')
+            const flats=tag(block.split('</building>')[0],'flats')
+            const seen=new Set(), units=[]
+            for(const item of flats.split('<flat>').slice(1)){
+              if(!item.includes('</flat>'))throw Error('incomplete-flat')
+              const flat=item.split('</flat>')[0]
+              if(tag(flat,'stype')!=='1')continue
+              const n=Number(tag(flat,'apartment')),status=tag(flat,'status')
+              if(!Number.isInteger(n)||n<1||n>203||seen.has(n)||!status)throw Error('inventory')
+              seen.add(n)
+              if(status==='FREE') units.push(apartment(flat))
+            }
+            if(seen.size!==203)throw Error('partial-list')
+            units.sort((a,b)=>a.n-b.n)
+            return {generatedAt,units}
+          }
+          
+          const file='diez.json'
+          const {generatedAt,units}=await parseFeed(new Response(buffer).body)
+          const prior=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null
+          if(generatedAt<Math.max(checkedAt-12*3600e3,prior?.generatedAt||0)||generatedAt>checkedAt+300000)throw Error('Invalid timestamp')
+          if(!prior||prior.generatedAt<generatedAt||JSON.stringify(units)!==JSON.stringify(prior.units))updates.push([file,JSON.stringify({generatedAt,units,checkedAt})])
+          console.log(file,units.length,new Date(generatedAt).toISOString())
+          }
+          for (const [file,json] of updates)fs.writeFileSync(file,json+'\n')
+          NODE
+      - name: Publish new inventory
+        shell: bash
+        run: |
+          git add -- istok.json diez.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update public apartment availability'
+          git push origin HEAD:refs/heads/flats-data
