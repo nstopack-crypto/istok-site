@@ -99,7 +99,8 @@ jobs:
                 if(!Number.isInteger(no)||no<1||no>limit||seen.has(no)||!status)throw Error('inventory')
                 seen.add(no)
                 // The public apartments have independent numbering in the two houses.
-                if(status==='FREE')units.push(apartment(flat,h,no,no+(h===2?160:0)))
+                if(!['SOLD','FREE','RESERVED'].includes(status))throw Error('unknown-status')
+                if(status!=='SOLD')units.push({...apartment(flat,h,no,no+(h===2?160:0)),status})
               }
               if(seen.size!==limit)throw Error('partial-list')
             }
@@ -109,10 +110,13 @@ jobs:
           
           const file='istok.json'
           const {generatedAt,units}=await parseFeed(new Response(buffer).body)
-          const prior=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null
-          if(generatedAt<Math.max(checkedAt-12*3600e3,prior?.generatedAt||0)||generatedAt>checkedAt+300000)throw Error('Invalid timestamp')
-          if(!prior||prior.generatedAt<generatedAt||JSON.stringify(units)!==JSON.stringify(prior.units))updates.push([file,JSON.stringify({generatedAt,units,checkedAt})])
-          console.log(file,units.length,new Date(generatedAt).toISOString())
+          // Keep the original URL free-only for cached copies of the previous picker.
+          for(const [name,list] of [[file,units.filter(u=>u.status==='FREE').map(({status,...unit})=>unit)],[file.replace('.json','-catalog.json'),units]]){
+            const prior=fs.existsSync(name)?JSON.parse(fs.readFileSync(name,'utf8')):null
+            if(generatedAt<Math.max(checkedAt-12*3600e3,prior?.generatedAt||0)||generatedAt>checkedAt+300000)throw Error('Invalid timestamp')
+            if(!prior||prior.generatedAt<generatedAt||JSON.stringify(list)!==JSON.stringify(prior.units))updates.push([name,JSON.stringify({generatedAt,units:list,checkedAt})])
+            console.log(name,list.length,new Date(generatedAt).toISOString())
+          }
           }
           {
           const BUILDING = 'aba32c64b18b56a64842bb979b833c64'
@@ -176,7 +180,8 @@ jobs:
               const n=Number(tag(flat,'apartment')),status=tag(flat,'status')
               if(!Number.isInteger(n)||n<1||n>203||seen.has(n)||!status)throw Error('inventory')
               seen.add(n)
-              if(status==='FREE') units.push(apartment(flat))
+              if(!['SOLD','FREE','RESERVED'].includes(status))throw Error('unknown-status')
+              if(status!=='SOLD')units.push({...apartment(flat),status})
             }
             if(seen.size!==203)throw Error('partial-list')
             units.sort((a,b)=>a.n-b.n)
@@ -185,17 +190,20 @@ jobs:
           
           const file='diez.json'
           const {generatedAt,units}=await parseFeed(new Response(buffer).body)
-          const prior=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):null
-          if(generatedAt<Math.max(checkedAt-12*3600e3,prior?.generatedAt||0)||generatedAt>checkedAt+300000)throw Error('Invalid timestamp')
-          if(!prior||prior.generatedAt<generatedAt||JSON.stringify(units)!==JSON.stringify(prior.units))updates.push([file,JSON.stringify({generatedAt,units,checkedAt})])
-          console.log(file,units.length,new Date(generatedAt).toISOString())
+          // Keep the original URL free-only for cached copies of the previous picker.
+          for(const [name,list] of [[file,units.filter(u=>u.status==='FREE').map(({status,...unit})=>unit)],[file.replace('.json','-catalog.json'),units]]){
+            const prior=fs.existsSync(name)?JSON.parse(fs.readFileSync(name,'utf8')):null
+            if(generatedAt<Math.max(checkedAt-12*3600e3,prior?.generatedAt||0)||generatedAt>checkedAt+300000)throw Error('Invalid timestamp')
+            if(!prior||prior.generatedAt<generatedAt||JSON.stringify(list)!==JSON.stringify(prior.units))updates.push([name,JSON.stringify({generatedAt,units:list,checkedAt})])
+            console.log(name,list.length,new Date(generatedAt).toISOString())
+          }
           }
           for (const [file,json] of updates)fs.writeFileSync(file,json+'\n')
           NODE
       - name: Publish new inventory
         shell: bash
         run: |
-          git add -- istok.json diez.json
+          git add -- istok.json diez.json istok-catalog.json diez-catalog.json
           if git diff --cached --quiet; then exit 0; fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update public apartment availability'
           git push origin HEAD:refs/heads/flats-data
