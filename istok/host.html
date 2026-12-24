@@ -1,0 +1,38 @@
+<!-- ИСТОК · Автономный выбор квартиры -->
+<style>
+#istok-selection{width:100%;height:100vh;height:100dvh;border:0;display:block;background:white}
+#dz-book:not([open]),#dz-book .t-popup{display:none!important}
+#dz-book .dz-unit img{filter:grayscale(1)}
+#rsc-wait{margin:0 auto;padding:10vh 5vw;color:#191a19;font:16px/1.5 Arial,sans-serif}
+#rsc-wait b{display:block;font:400 clamp(31px,5vw,60px)/1.15 Arial,sans-serif;letter-spacing:-.05em;margin-bottom:16px}
+#rsc-wait a{color:inherit!important;text-decoration:underline}
+#rsc-wait[hidden],#istok-selection[hidden]{display:none!important}
+</style>
+<div id="rsc-wait" role="status"><b>Выбор квартиры</b><span>Загружаем планировки…</span></div>
+<iframe id="istok-selection" title="ИСТОК — выбор квартиры" hidden></iframe>
+<dialog id="dz-book" aria-labelledby="dz-book-title" aria-describedby="dz-book-info"> <button class="dz-x" type="button" aria-label="Закрыть форму"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6L18 18M6 18L18 6"/></svg></button> <h2 id="dz-book-title">Заявка на бронь</h2> <div class="dz-unit"><img alt=""><div><b></b><p></p><strong></strong></div></div> <p class="dz-hint" id="dz-book-info">Менеджер свяжется с вами для подтверждения брони.</p> </dialog> 
+<script>
+(function(){
+let started=false;const start=async function(){
+ const status=document.getElementById('rsc-wait'),frame=document.getElementById('istok-selection');
+ if(started||!status||!frame||frame.hasAttribute('srcdoc'))return;started=true;
+ const bad=function(){status.querySelector('span').innerHTML='Не удалось открыть планировки. <a href="/flats">Повторить</a> или <a href="/#iflats">посмотреть типовые планировки</a>.'};
+ try{
+  const packed=Array.from({length:__COUNT__},(_,i)=>document.getElementById('rsc-'+i).textContent.trim()).join('');
+  const bytes=Uint8Array.from(atob(packed),c=>c.charCodeAt(0));
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const config=JSON.parse(await new Response(stream).text());
+  const style=document.createElement('style');style.textContent=config.font+config.css;document.head.append(style);
+  const bridge=document.createElement('script');bridge.textContent=config.form;document.body.append(bridge);
+  const timer=setTimeout(bad,12000);
+  function received(evt){
+   if(evt.source!==frame.contentWindow||evt.origin!==location.origin||!evt.data||evt.data.type!=='istok:ready')return;
+   clearTimeout(timer);window.removeEventListener('message',received);status.hidden=true;frame.hidden=false;
+  }
+  window.addEventListener('message',received);
+  frame.srcdoc=config.html.replace('<style>',()=>'<style>'+config.font);
+ }catch(e){bad()}
+};
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});document.addEventListener('readystatechange',function(){if(document.readyState==='interactive')start()},{once:true})}else start();
+})();
+</script>

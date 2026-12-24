@@ -1,36 +1,20 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Выбор квартиры в Тильде
 
-## Getting Started
+Исходный код опубликованных выборщиков [ИСТОКа](https://жк-исток.рф/flats) и [ДИЕЗа](https://жк-диез.рф/flats).
 
-First, run the development server:
+## Сборка
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Скачайте ветку и выполните `python3 build.py`. Достаточно стандартной библиотеки Python 3.11 или новее. Для каждого проекта в папке `build` появятся пронумерованные HTML-файлы. Каждый файл целиком вставляется в отдельный блок T123 на странице `/flats` в Тильде. Перед публикацией замените весь комплект одного проекта. На странице остаётся одна штатная форма заявки. Её идентификатор используется в `booking.js`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Структура
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `picker.html`, `picker.css` и `picker.js` отвечают за интерфейс и обновление доступных квартир.
+- `media.js` содержит генплан, привязку изображений к версиям Allio, исходный снимок данных и геометрию ИСТОКа. Снимок проходит проверку срока действия при каждом запуске. Просроченные предложения скрываются.
+- `host.html` загружает код из HTML-блоков текущей страницы в локальный документ. Внешний сервер приложения не требуется.
+- `booking.js` и `booking.css` связывают выбор квартиры со штатной формой Тильды. Заявки поступают через подключённые в Тильде сервисы.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Обновление
 
-## Learn More
+Задача `rascvet-flats.yml` в основной ветке проверяет выгрузку Allio четыре раза в час. Фактическое время запуска зависит от очереди GitHub Actions. Ветка `flats-data` содержит проверенные предложения со статусом FREE. Ветка `flats-images` хранит сжатые изображения. Если в Allio появляется новая ссылка на планировку, до обновления копий используется оригинал. Для изменения цен и наличия пересобирать интерфейс не нужно.
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+После публикации проверьте генплан, выбор этажа, фильтры, планировку и форму «Заявка на бронь». При замене формы сверьте её идентификатор, поля и страницу благодарности.
